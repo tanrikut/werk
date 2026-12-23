@@ -31,6 +31,7 @@ import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
+import {documentTools} from '../documents/document-tool';
 import {projectOrchestratorContext} from '../issues/orchestrator-context';
 import {orchestratorMemoryTools} from '../issues/orchestrator-memory';
 import {projectBriefTools} from '../issues/project-brief';
@@ -52,6 +53,7 @@ import {searchThreads} from '../memory/thread-search';
 import {modAppTool} from '../mods/mod-tool';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
+import {workStart} from '../threads/report-back';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
@@ -744,6 +746,21 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         : []),
       ...(follows ? [follows.guidance] : []),
       store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
+      ...(process.platform === 'win32' &&
+      env.desktop &&
+      !env.cloudOnly &&
+      !ctx.isCloudThread(threadId) &&
+      !orchestrator &&
+      !reviewer
+        ? [
+            documentTools(
+              store.attachmentsDir(threadId),
+              () =>
+                workStart(ctx.threads.cachedEvents(threadId))?.attachments ??
+                [],
+            ),
+          ]
+        : []),
       botGuidance(
         () => ctx.bots.ofThread(threadId),
         undefined,

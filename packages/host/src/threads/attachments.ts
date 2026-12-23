@@ -11,6 +11,7 @@ import {
 } from '@n8n-werk/protocol/host-api/inputs';
 import {fileView} from '@n8n-werk/protocol/host-api/preview';
 
+import {documentWorker} from '../documents/document-tool';
 import type {DesktopShell, ImageCodec} from '../env';
 
 /** Longest image edge sent to the model; larger images cost more tokens without helping it. */
@@ -30,6 +31,9 @@ const MEDIA_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf',
+  '.docx':
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.json': 'application/json',
   '.csv': 'text/csv',
   '.md': 'text/markdown',
@@ -185,6 +189,17 @@ export async function attachmentText(
   dir: string,
   id: string,
 ): Promise<string | null> {
+  if (process.platform === 'win32' && /\.(docx|xlsx)$/i.test(id)) {
+    try {
+      return (
+        (await documentWorker({action: 'read'}, storedFile(dir, id))).text ??
+        null
+      );
+    } catch (e) {
+      return e instanceof Error ? e.message : 'Document preview unavailable';
+    }
+  }
+
   if (fileView(id)?.kind !== 'text') return null;
   const file = storedFile(dir, id);
   const info = await stat(file).catch(() => null);

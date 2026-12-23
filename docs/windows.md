@@ -21,9 +21,21 @@ Open a local project with one folder and choose **Codex (ChatGPT)** in the compo
 
 Werk starts a hidden App Server over stdio per turn and checks for ChatGPT authentication. API key environment variables are removed. The model still requires an online ChatGPT account and consumes plan usage. No Werk cloud machine is used. Werk keeps the conversation and supplies up to 24 earlier messages with a 64,000 character text budget to each ephemeral thread.
 
-Via the paperclip or paste, attach images (PNG, JPEG, GIF, WebP) or files. Images go to the model. Other files are copied from Werk storage to a temporary directory for Codex to read with its local tools. The copies are removed after the turn. Reading formats like PDF or Office depends on available local tools. File contents read by Codex may be sent to the model. Werk's attachment limits apply.
+Via the paperclip or paste, attach images (PNG, JPEG, GIF, WebP) or files. Images go to the model. Other files are copied from Werk storage to a temporary directory for Codex to read with its local tools. The copies are removed after the turn. The local werk_document tool handles PDF, Word and Excel as described below. File contents read by Codex may be sent to the model. Werk's attachment limits apply.
 
 Read-only and Ask use the read-only Codex sandbox. Auto and Yolo use workspace-write. Escalation and sandbox network access are disabled. The adapter turns off Codex apps, plugins, web search and MCP servers inherited from the Codex CLI. It uses the experimental dynamic tools feature of App Server. Cloud projects, orchestrator threads and Codex sandbox escalation remain out of scope.
+
+## Read and create documents
+
+The Windows desktop app exposes `werk_document` to local chats and bots. It needs an installed Python 3.11+ with python-docx 1.2+, openpyxl 3.1+, PyMuPDF 1.24+ and ReportLab 4. Set WERK_PYTHON to an absolute python.exe path or put it on PATH. The worker runs in Python isolated mode, so install the dependencies in that interpreter's environment. There is no automatic download. Windows OCR uses the installed recognition languages, and PDF export uses Arial from the Windows Fonts directory.
+
+- Open an XLSX or DOCX attachment for a text and table preview. PDF uses the embedded viewer.
+- Ask the bot to read `attachment:satis.xlsx` or a file in its project. The Excel reader lists sheets, chart counts, formulas and any cached values. It does not recalculate formulas. Reads cover the first 100 columns, up to 25,000 cells across sheets, and at most 60,000 characters. PDF reads accept a starting page and process up to ten pages. Image-only pages use OCR. Request OCR explicitly for mixed pages. Table extraction uses the PDF text layer.
+- Use `workbook` for XLSX output with named sheets, numeric cells, local arithmetic or SUM/AVERAGE/MIN/MAX/COUNT ranges, and optional column charts. Use `report` for a DOCX with a title and sections containing headings, text and tables. Use `edit` to replace exact text inside individual Word runs in the body and tables, preserving the run style.
+- Use `pdf` to typeset Word headings, paragraphs and tables in a new PDF. It does not replicate images, headers, footers or exact pagination. Outputs must be new filenames in the first writable project folder. Existing documents are never overwritten. The same 20 MB per-file limit applies. Legacy DOC/XLS and macro-enabled formats are outside this tool.
+- A three-bot workflow can start with a spreadsheet attached to an analyst. Have the analyst send an XLSX summary to the writer, forward the returned DOCX to the publisher, then check the publisher's PDF reply. Each bot uses the local file transfer described below.
+
+From packages/host, run `node --import tsx --import ./raw-loader.mjs --test test/documents.test.ts` with WERK_TEST_DOCUMENTS=1 for the offline round trip or WERK_LIVE_CODEX=1 for the real three-bot scenario. The live test uses the signed-in ChatGPT plan.
 
 ## Delegate to a bot and use MCP
 

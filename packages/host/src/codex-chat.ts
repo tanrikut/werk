@@ -271,7 +271,7 @@ export function codexChat(
   const exe = localCodex();
   if (!exe) throw new Error('Install Codex and sign in with ChatGPT first.');
 
-  let pending: Waiting | undefined;
+  const pending = new Map<string, Waiting>();
 
   return {
     label: codexConfig.name,
@@ -294,6 +294,7 @@ export function codexChat(
             t.type === 'function' &&
             [
               'message_bot',
+              'werk_document',
               'find_tools',
               'call_tool',
               'werk_bots',
@@ -311,20 +312,70 @@ export function codexChat(
         // The SDK runs tools between model steps. Only resume the matching
         // request, never replay a tool after cancellation or an expired session.
         abortSignal?.throwIfAborted();
-        const waiting = pending;
-        pending = undefined;
-        waiting?.release();
         const tail = prompt.at(-1);
         const result =
           tail?.role === 'tool'
             ? tail.content.find(
-                p =>
-                  p.type === 'tool-result' && p.toolCallId === waiting?.callId,
+                p => p.type === 'tool-result' && pending.has(p.toolCallId),
               )
             : undefined;
 
-        const previous = waiting && result ? waiting : undefined;
-        if (waiting && !previous) await dispose(waiting);
+        const previous =
+          result?.type === 'tool-result'
+            ? pending.get(result.toolCallId)
+            : undefined;
+
+        previous?.release();
+        // A delivered handoff is terminal. A retry of the response step must
+        // acknowledge the existing receipt without asking the other bot twice.
+        const receipt =
+          tail?.role === 'tool'
+            ? tail.content.find(
+                p => p.type === 'tool-result' && p.toolName === 'message_bot',
+              )
+            : undefined;
+
+        const sent =
+          receipt?.type === 'tool-result' && receipt.output.type === 'text'
+            ? receipt.output.value.match(
+                /^Sent to (.+?)\. Its answer arrives|^Sent to (.+?) as your answer/,
+              )
+            : null;
+
+        const ack = sent ? 'Sent to ' + (sent[1] ?? sent[2]) + '.' : undefined;
+
+        if (!previous && ack) {
+          return {
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue({type: 'text-start', id: 'answer'});
+                controller.enqueue({
+                  type: 'text-delta',
+                  id: 'answer',
+                  delta: ack,
+                });
+
+                controller.enqueue({type: 'text-end', id: 'answer'});
+                controller.enqueue({
+                  type: 'finish',
+                  finishReason: {unified: 'stop', raw: 'stop'},
+                  usage: {
+                    inputTokens: {
+                      total: 0,
+                      noCache: 0,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: {total: 0, text: 0, reasoning: 0},
+                  },
+                });
+
+                controller.close();
+              },
+            }),
+          };
+        }
+
         if (tail?.role === 'tool' && !previous)
           throw new Error(
             'Codex tool session expired. Please send a new message.',
@@ -333,6 +384,13 @@ export function codexChat(
         const cancel = () => stop.abort();
         abortSignal?.addEventListener('abort', cancel, {once: true});
         const signal = stop.signal;
+        // The memory observer can run concurrently with a bot. It needs its
+        // own output contract, not the bot's job or workspace write access.
+        const system = !tools?.length
+          ? prompt
+              .flatMap(m => (m.role === 'system' ? [m.content] : []))
+              .join('\n')
+          : '';
 
         return {
           stream: new ReadableStream({
@@ -343,7 +401,14 @@ export function codexChat(
                 stream: runCodex(
                   exe,
                   codexEnv(),
-                  options(),
+                  system
+                    ? {
+                        ...options(),
+                        readOnly: true,
+                        roots: [],
+                        instructions: system,
+                      }
+                    : options(),
                   input,
                   signal,
                   available,
@@ -375,6 +440,17 @@ export function codexChat(
                   step = await state.stream.next();
                 }
 
+                if (step.done && !started && ack) {
+                  controller.enqueue({type: 'text-start', id: 'answer'});
+                  controller.enqueue({
+                    type: 'text-delta',
+                    id: 'answer',
+                    delta: ack,
+                  });
+
+                  started = true;
+                }
+
                 if (started)
                   controller.enqueue({type: 'text-end', id: 'answer'});
                 const usage = step.done ? step.value : undefined;
@@ -389,9 +465,10 @@ export function codexChat(
                   });
 
                   const expire = () => {
-                    if (pending?.stream === state.stream) {
-                      pending.release();
-                      pending = undefined;
+                    const waiting = pending.get(callId);
+
+                    if (waiting?.stream === state.stream) {
+                      waiting.release();
                       void dispose(state);
                     }
                   };
@@ -399,14 +476,15 @@ export function codexChat(
                   const timer = setTimeout(expire, 15 * 60 * 1000);
                   timer.unref();
                   abortSignal?.addEventListener('abort', expire, {once: true});
-                  pending = {
+                  pending.set(callId, {
                     ...state,
                     callId,
                     release() {
+                      pending.delete(callId);
                       clearTimeout(timer);
                       abortSignal?.removeEventListener('abort', expire);
                     },
-                  };
+                  });
 
                   paused = true;
                 }

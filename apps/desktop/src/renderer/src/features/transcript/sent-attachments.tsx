@@ -134,8 +134,8 @@ export function SentAttachment({
   const view: AttachmentView | undefined =
     kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio'
       ? {kind, src: previewSrc(attachmentUrl(threadId, attachment.id))}
-      : kind === 'text'
-        ? {kind, load: loadText}
+      : kind === 'text' || /\.(docx|xlsx)$/i.test(attachment.id)
+        ? {kind: 'text', load: loadText}
         : undefined;
 
   const openExternal = useCallback(

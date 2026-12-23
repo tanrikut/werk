@@ -18,9 +18,12 @@ import {pathToFileURL} from 'node:url';
 const RAW = '?raw';
 
 /** The files the host imports with `?raw`; never run as code. */
-const RAW_FILES = ['src/canvas/kit.js', 'src/canvas/kit.css'].map(
-  f => new URL(f, import.meta.url).href,
-);
+const RAW_FILES = [
+  'src/canvas/kit.js',
+  'src/canvas/kit.css',
+  'src/documents/document.py',
+  'src/documents/ocr.ps1',
+].map(f => new URL(f, import.meta.url).href);
 
 const text = url => readFileSync(new URL(url), 'utf8');
 
