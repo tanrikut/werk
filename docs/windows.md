@@ -19,4 +19,4 @@ Sign in to Codex CLI. Open a local project in Werk, open the new tab page beside
 
 Werk checks `WERK_CODEX_EXE`, the application's resources, the process PATH and the installed OpenAI.Codex Windows package for a native executable. If needed, set `WERK_CODEX_EXE` to the absolute path of a trusted `codex.exe` before launching Werk.
 
-The Codex tab requests `--sandbox workspace-write --ask-for-approval on-request`. The CLI controls its own session and approvals. These settings apply only to this tab. Werk's built-in agent, ordinary terminals and bots run independently and do not inherit Codex isolation.
+Use a current Codex CLI with `--no-daemon` support. The Codex tab starts an independent session and requests `--sandbox workspace-write --ask-for-approval on-request`. The CLI controls its own session and approvals. These settings apply only to this tab. Werk's built-in agent, ordinary terminals and bots run independently and do not inherit Codex isolation.

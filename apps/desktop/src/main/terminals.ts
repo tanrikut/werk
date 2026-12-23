@@ -95,7 +95,13 @@ export class Terminals {
       shell.pty = spawn(
         codex ? codexExecutable() : command,
         codex
-          ? ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request']
+          ? [
+              '--no-daemon',
+              '--sandbox',
+              'workspace-write',
+              '--ask-for-approval',
+              'on-request',
+            ]
           : args,
         {
           name: 'xterm-256color',
