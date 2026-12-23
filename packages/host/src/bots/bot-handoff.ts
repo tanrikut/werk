@@ -1,4 +1,5 @@
 import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-werk/core';
+import {MAX_ATTACHMENTS, type Attachment} from '@n8n-werk/protocol';
 import type {
   CoreEvent,
   MessageIntent,
@@ -36,6 +37,13 @@ export interface HandoffDeps {
   events(threadId: string): readonly CoreEvent[];
   /** Sends the message as the conversation's next turn: at once when it's idle, after its current turn when not. */
   send(threadId: string, message: OutgoingMessage): void;
+  transfer?(
+    target: string,
+    paths: string[],
+    incoming: readonly Attachment[],
+    signal: AbortSignal,
+    send: (files: Attachment[]) => void,
+  ): Promise<void>;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
   onHandoff?(kind: 'handoff' | 'handoff_reply'): void;
@@ -54,6 +62,13 @@ const Input = z.object({
     .max(8000)
     .describe(
       'What you need from it, complete on its own: it sees this message, not your conversation.',
+    ),
+  attachments: z
+    .array(z.string().min(1).max(4096))
+    .max(MAX_ATTACHMENTS)
+    .optional()
+    .describe(
+      'Files to copy into the other bot’s chat (20 MB total). Use workspace paths relative to your working folder or attachment:filename to forward a named attachment from this request. To return a file to the requesting bot, set answering to true and include the answer in message.',
     ),
   answering: z
     .boolean()
@@ -116,6 +131,34 @@ function handoffsThisTurn(events: readonly CoreEvent[]): number {
 }
 
 type TurnStartedEvent = Extract<CoreEvent, {type: 'turn.started'}>;
+
+// A file reply was delivered by message_bot itself. Never send a second
+// automatic answer, including after a resume. Failed transfers don't count.
+function alreadyAnswered(
+  events: readonly CoreEvent[],
+  sender: StoredBot,
+): boolean {
+  const start = workStart(events);
+  if (start?.intent?.kind !== 'bot' || start.intent.fromId !== sender.id)
+    return false;
+  const calls = new Set<string>();
+
+  for (const e of events.slice(events.lastIndexOf(start))) {
+    if (e.type === 'tool.started' && e.tool === MESSAGE_BOT) {
+      const req = Input.safeParse(e.input);
+      if (
+        req.success &&
+        req.data.answering &&
+        req.data.attachments?.length &&
+        findBot([sender], req.data.bot)
+      )
+        calls.add(e.callId);
+    } else if (e.type === 'tool.finished' && e.ok && calls.has(e.callId))
+      return true;
+  }
+
+  return false;
+}
 
 function sameTurn(
   a: TurnStartedEvent | undefined,
@@ -300,7 +343,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
       [MESSAGE_BOT]: toolFromDef({
         description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". Write the message as the request itself: the other bot sees who it's from, so don't introduce yourself. After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. A note in the conversation lists the other bots; a bot you just made with werk_bots can be asked straight away.`,
         schema: Input,
-        async run(input) {
+        async run(input, ctx) {
           const me = deps.self();
           if (!me) return fail('This conversation is no longer a bot.');
           const others = deps.bots().filter(b => b.id !== me.id);
@@ -317,6 +360,37 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
 
           const mine = deps.events(me.threadId);
           const by = startedBy(mine);
+          const paths = input.attachments ?? [];
+
+          const deliver = async (message: OutgoingMessage) => {
+            const send = (attachments: Attachment[]) =>
+              deps.send(target.threadId, {...message, attachments});
+
+            // Reserve before image preparation yields to other parallel calls.
+            usedInTurn = usedThisTurn(mine) + 1;
+
+            try {
+              if (!paths.length) send([]);
+              else if (deps.transfer)
+                await deps.transfer(
+                  target.threadId,
+                  paths,
+                  workStart(mine)?.attachments ?? [],
+                  ctx.signal,
+                  send,
+                );
+              else
+                throw new Error('This host cannot transfer bot attachments.');
+            } catch (err) {
+              usedInTurn--;
+
+              return fail(
+                err instanceof Error
+                  ? err.message
+                  : 'Could not transfer the attachments.',
+              );
+            }
+          };
 
           // An answer, late, to what the other bot asked earlier: it goes back as an answer, as if the turn it asked in
           // had ended with it, so that bot picks its work back up instead of taking it as a new request to answer. Said
@@ -329,7 +403,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
             lastRequestFrom(mine, target.id) !== undefined;
 
           if (input.answering || reportingBack) {
-            if (by?.kind === 'bot' && by.fromId === target.id)
+            if (by?.kind === 'bot' && by.fromId === target.id && !paths.length)
               return fail(
                 `${target.name} asked you in this turn: your last message goes back to it on its own. End your turn with the answer instead.`,
               );
@@ -344,7 +418,9 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
                 `You've messaged other bots ${MAX_PER_TURN} times this turn. Carry on with what you have.`,
               );
 
-            deps.send(target.threadId, {
+            if (alreadyAnswered(mine, target))
+              return fail('The answer with attachments was already sent.');
+            const error = await deliver({
               text: replyText(me.name, input.message),
               attachments: [],
               intent: {
@@ -356,7 +432,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
               },
             });
 
-            usedInTurn = used + 1;
+            if (error) return error;
             deps.onHandoff?.('handoff_reply');
 
             return ok(
@@ -385,7 +461,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
               `You've handed off ${MAX_PER_TURN} times this turn. Carry on with what you have.`,
             );
 
-          deps.send(target.threadId, {
+          const error = await deliver({
             text: handoffText(me.name, input.message),
             attachments: [],
             intent: {
@@ -397,7 +473,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
             },
           });
 
-          usedInTurn = used + 1;
+          if (error) return error;
           deps.onHandoff?.('handoff');
 
           return ok(
@@ -691,6 +767,7 @@ export function handoffReply(
   if (intent?.kind !== 'bot') return null;
   const sender = bots.find(b => b.id === intent.fromId);
   if (!sender || sender.id === me.id) return null;
+  if (alreadyAnswered(events, sender)) return null;
 
   const digest = runDigest(events);
   // Stopped by the user, who chose not to have it answered; or cut off by the app closing, to be picked up later.

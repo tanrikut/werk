@@ -20,6 +20,7 @@ import {APP_TOOLS} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
+import {deliverFiles} from '../bots/bot-attachments';
 import {botGuidance} from '../bots/bot-guidance';
 import {botHandoffTools} from '../bots/bot-handoff';
 import {botSettingsTools} from '../bots/bot-settings-tool';
@@ -782,6 +783,22 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         events: id => ctx.threads.cachedEvents(id),
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
+        transfer:
+          env.cloudOnly || ctx.isCloudThread(threadId)
+            ? undefined
+            : (target, paths, incoming, signal, send) =>
+                deliverFiles(
+                  paths,
+                  {
+                    sandbox,
+                    images: env.images,
+                    incoming,
+                    signal,
+                    sourceDir: store.attachmentsDir(threadId),
+                    destinationDir: store.attachmentsDir(target),
+                  },
+                  send,
+                ),
         onHandoff: action => ctx.telemetry.track('bot_interacted', {action}),
       }),
       // A bot gets werk_bots (and werk_board when the board flag is on) directly; regular threads get them deferred in the werk namespace via appTools below.

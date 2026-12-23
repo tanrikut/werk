@@ -2425,6 +2425,17 @@ function GroupedItemBody({
               }
               text={stripHandoff(item.text)}
             />
+            {item.attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {item.attachments.map(a => (
+                  <SentAttachment
+                    key={a.id}
+                    threadId={item.threadId}
+                    attachment={a}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         );
 
