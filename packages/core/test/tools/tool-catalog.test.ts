@@ -30,6 +30,38 @@ function makeTools(count: number): Record<string, Tool> {
   );
 }
 
+test('find_tools distinguishes empty searches from invalid lookups', async () => {
+  const {find_tools} = catalogTools([
+    {name: 'werk', summary: 'Operations', tools: makeTools(1)},
+  ]);
+
+  const sandbox = new LocalSandbox({
+    root: mkdtempSync(path.join(tmpdir(), 'loop-catalog-')),
+    isolation: 'none',
+  });
+
+  const lookup = (input: Record<string, unknown>) =>
+    find_tools!.run(input, {
+      sandbox,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      callId: 'lookup',
+    });
+
+  for (const input of [
+    {pattern: 'git_stage|git_add'},
+    {query: 'nonexistent'},
+  ]) {
+    const result = await lookup(input);
+    assert.equal(result.ok, true);
+    assert.match(result.output, /^No tools match .* in werk\./);
+  }
+
+  assert.equal((await lookup({pattern: '['})).ok, false);
+  assert.equal((await lookup({tools: ['git_stage']})).ok, false);
+  assert.equal((await lookup({namespace: 'missing'})).ok, false);
+});
+
 test('find_tools returns full schemas for up to 8 tools in a namespace or query, and summaries above 8', async () => {
   const sandbox = new LocalSandbox({
     root: mkdtempSync(path.join(tmpdir(), 'loop-catalog-')),

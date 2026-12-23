@@ -44,6 +44,8 @@ function repo() {
   execFileSync('git', ['init', '-q', '-b', 'main', root]);
   sh(root, 'config', 'user.email', 't@t');
   sh(root, 'config', 'user.name', 't');
+  // Keep the fixture's LF bytes unchanged when Git restores files on Windows.
+  sh(root, 'config', 'core.autocrlf', 'false');
   writeFileSync(path.join(root, 'a.txt'), 'one\ntwo\nthree\n');
   writeFileSync(path.join(root, 'b.txt'), 'b\n');
   sh(root, 'add', '.');
@@ -377,7 +379,7 @@ test('HEAD texts come back for every file git has, in folders at or below the re
       'with space.txt': 'héllo ✓\n',
       'a.txt': 'one\ntwo\nthree\n',
       'empty.txt': '',
-      'sub/c.txt': 'c\n',
+      [path.join('sub', 'c.txt')]: 'c\n',
     },
     'new files and folders outside git are left out',
   );

@@ -217,9 +217,10 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
           pattern !== undefined && `/${pattern}/`,
         ].filter(Boolean);
 
-        if (found.length === 0)
-          notes.push(
+        if (found.length === 0 && asked.length)
+          return ok(
             `No tools match ${asked.join(' and ')} in ${scope.map(ns => ns.name).join(', ')}.`,
+            `No tools match ${asked.join(' and ')}`,
           );
       }
 
