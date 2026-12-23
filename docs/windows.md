@@ -17,7 +17,13 @@ The unsigned installer is under `apps/desktop/dist`. The Windows build uses the 
 
 Install a Codex CLI with App Server support (tested with 0.180.0-alpha.5). Use `codex login` to sign in with ChatGPT and check `codex login status`. Restart Werk after installing Codex. Werk finds codex.exe via WERK_CODEX_EXE, PATH or the installed OpenAI.Codex Windows package.
 
-Open a local project with one folder and choose **Codex (ChatGPT)** in the composer. It is the default when no other models are configured. For a local bot, select the same model, set the job, folders and policy, then send a message or run a routine. The first available folder is the working directory. Additional bot folders are writable in Auto mode. A bot with no extra folders uses its own folder.
+Choose **Codex (ChatGPT)** as the default model. On the welcome screen or under **New workspace**, choose **Start chat without a folder**. Werk groups these threads under Codex Chats. Each gets a separate local folder under the Werk data directory (`codex-chats/<thread-id>`) on first use. In the file browser it is named `chat`. Like other workspace files, these files remain on disk after the thread is deleted.
+
+Alternatively select one or more local folders. The first folder is the working directory and the others are additional workspace roots. The parent directory is never added automatically. Werk checks the returned sandbox mode, network flag, working directory and extra writable roots before sending the prompt. This restricts writes. Local file reads follow the Codex sandbox's read policy. Missing or unlinked project sources do not become temporary folders.
+
+Run `node --import tsx --import ./raw-loader.mjs --test test/codex-workspaces.test.ts` from packages/host with `WERK_LIVE_CODEX=1` to test projectless chats, multiple folders, write boundaries and bot storage using the signed-in account.
+
+Select **Codex (ChatGPT)** in the composer. It is the default when no other models are configured. For a local bot, select the same model, set the job, folders and policy, then send a message or run a routine. The first available folder is the working directory. Additional bot folders are writable in Auto mode. A bot with no extra folders uses its own folder.
 
 Werk starts a hidden App Server over stdio per turn and checks for ChatGPT authentication. API key environment variables are removed. The model still requires an online ChatGPT account and consumes plan usage. No Werk cloud machine is used. Werk keeps the conversation and supplies up to 24 earlier messages with a 64,000 character text budget to each ephemeral thread.
 

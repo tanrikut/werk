@@ -15,6 +15,7 @@ import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import {CloudSetupError} from '../cloud/cloud';
+import {CODEX_ID} from '../codex-chat';
 import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
@@ -254,7 +255,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     async createProject(input) {
-      const checked = requireFolder(input, ctx.env.cloudOnly);
+      const checked =
+        !input.sources.length &&
+        !ctx.env.cloudOnly &&
+        ctx.settings.modelFor(null)?.id === CODEX_ID
+          ? {...input, name: input.name.trim() || 'Codex Chats'}
+          : requireFolder(input, ctx.env.cloudOnly);
+
       // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
       const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
       if (problem) throw new CloudSetupError(problem);
@@ -344,7 +351,17 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         store.projects.find(p => p.id === id)?.memoryOff,
       );
 
-      if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
+      const keepEmpty =
+        !ctx.env.cloudOnly &&
+        !input.sources.length &&
+        store.project(id)?.sources.length === 0;
+
+      if (
+        store.updateProject(
+          id,
+          keepEmpty ? input : requireFolder(input, ctx.env.cloudOnly),
+        )
+      ) {
         void ctx.mcp?.closeProject?.(id);
         ctx.threads.invalidateAll(id);
 

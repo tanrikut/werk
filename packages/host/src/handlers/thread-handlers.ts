@@ -19,6 +19,7 @@ import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
 import {CloudOffError} from '../cloud/cloud';
+import {CODEX_ID} from '../codex-chat';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
@@ -590,6 +591,16 @@ export function threadHandlers(
     },
 
     async sendMessage({text, attachments, intent, freshWorktree}) {
+      if (
+        !store.activeProjectId &&
+        !ctx.env.cloudOnly &&
+        store.draftPlacement === 'local' &&
+        settings.modelFor(null)?.id === CODEX_ID
+      ) {
+        const chats = store.createProject({name: 'Codex Chats', sources: []});
+        ctx.activate(chats.id, null);
+      }
+
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       // The guess at this message is used up (or wasn't it); one still coming back is stale.

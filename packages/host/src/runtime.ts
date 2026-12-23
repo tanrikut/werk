@@ -1,5 +1,5 @@
-import {existsSync} from 'node:fs';
-import {basename} from 'node:path';
+import {existsSync, realpathSync, statSync} from 'node:fs';
+import {basename, relative} from 'node:path';
 
 import {
   type Catalog,
@@ -167,6 +167,7 @@ export function resolveRuntime(
       : store.placement(threadId);
 
   const thread = threadId ? store.thread(threadId) : undefined;
+  const config = settings.modelFor(thread?.modelId);
   let sandbox: Sandbox;
 
   if (thread?.orchestratorGroupId)
@@ -193,6 +194,23 @@ export function resolveRuntime(
     } catch (err) {
       throw new ProjectError((err as Error).message);
     }
+  } else if (config?.id === CODEX_ID && !botDir && !project.sources.length) {
+    // Draft validation must not give a model access to a shared parent folder.
+    if (!threadId) {
+      sandbox = {
+        ...noCheckoutSandbox(),
+        description:
+          'A separate local folder is created with the first message.',
+      };
+    } else {
+      if (store.thread(threadId)?.projectId !== projectId)
+        throw new ProjectError('Invalid chat workspace.');
+      sandbox = sandboxes({
+        mounts: [store.chatMount(threadId, true)!],
+        allowNetwork: false,
+        isolation: settings.sandbox ? 'auto' : 'none',
+      });
+    }
   } else
     sandbox = localSandbox(
       settings,
@@ -207,7 +225,6 @@ export function resolveRuntime(
       readOnly,
     );
 
-  const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
 
   if (config.id === CODEX_ID) {
@@ -216,15 +233,19 @@ export function resolveRuntime(
     const resolved = codexChat(() => {
       const bot = currentBot?.();
       if (botDir && !bot) throw new ProjectError('Bot no longer available.');
-      const paths = store
-        .mounts(projectId, threadId)
-        .map(m => m.path)
-        .filter(p => p && existsSync(p));
-
-      const cwd = paths[0] ?? botDir;
-      if (!cwd || (!botDir && paths.length !== 1))
+      // Use the same canonical, live mounts as Werk tools, including worktree switches.
+      const paths = [...new Set(sandbox.mounts.map(m => m.path))];
+      const cwd = paths[0];
+      if (
+        !cwd ||
+        paths.some(
+          p =>
+            !statSync(p, {throwIfNoEntry: false})?.isDirectory() ||
+            relative(p, realpathSync(p)),
+        )
+      )
         throw new ProjectError(
-          'Select a project with one local folder to use Codex.',
+          'A workspace folder is missing or has moved. Reopen the chat.',
         );
       const policy =
         bot?.policy ??
@@ -242,7 +263,8 @@ export function resolveRuntime(
             JSON.stringify(paths) +
             '\nYour standing job:\n' +
             bot.job
-          : undefined,
+          : 'Your working directory is the first folder. Use absolute paths for other folders. Workspace folders: ' +
+            JSON.stringify(paths),
       };
     });
 

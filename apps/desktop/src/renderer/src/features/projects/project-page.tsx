@@ -189,7 +189,12 @@ function ProjectEditor({
     project?.worktreeLocation ?? null,
   );
 
-  const globalCopy = useSettings()?.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
+  const settings = useSettings();
+  const canChat =
+    !!local() &&
+    (settings?.defaultModelId ?? settings?.models[0]?.id) === 'codex/chatgpt';
+
+  const globalCopy = settings?.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
   const [copyMode, setCopyMode] = useState<CopyMode>(
     project?.worktreeCopy?.mode ?? 'default',
   );
@@ -337,7 +342,10 @@ function ProjectEditor({
   const save = async () => {
     if (saving) return;
 
-    if (sources.length === 0) {
+    if (
+      sources.length === 0 &&
+      !(project ? project.sources.length === 0 : canChat)
+    ) {
       setLeaveTo(null);
 
       return setError(
@@ -398,9 +406,11 @@ function ProjectEditor({
           <SettingsHeader
             title="New workspace"
             description={
-              onLaptop
-                ? 'n8n Werk reads and changes files only inside the folders you add.'
-                : 'Each thread clones these repositories into its own cloud sandbox.'
+              canChat && !sources.length
+                ? 'Start a Codex chat without choosing a folder. Werk creates a separate local folder for each thread. You can also add one or more project folders below.'
+                : onLaptop
+                  ? 'n8n Werk reads and changes files only inside the folders you add.'
+                  : 'Each thread clones these repositories into its own cloud sandbox.'
             }
           />
           <PageForm onSubmit={onSubmit}>
@@ -423,7 +433,11 @@ function ProjectEditor({
                       onChange={e => setName(e.target.value)}
                       placeholder={
                         drafts[0]?.name ??
-                        (pending ? draftName(pending) : 'My workspace')
+                        (pending
+                          ? draftName(pending)
+                          : canChat
+                            ? 'Codex Chats'
+                            : 'My workspace')
                       }
                       autoFocus
                     />
@@ -482,7 +496,9 @@ function ProjectEditor({
                 Cancel
               </Button>
               <Button type="submit" size="sm">
-                Create workspace
+                {canChat && !sources.length
+                  ? 'Start chat without a folder'
+                  : 'Create workspace'}
               </Button>
             </PageActions>
           </PageForm>

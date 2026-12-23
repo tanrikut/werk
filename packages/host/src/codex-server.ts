@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {relative} from 'node:path';
 import {createInterface} from 'node:readline';
 
 export type CodexInput =
@@ -199,6 +200,8 @@ export async function* runCodex(
               ...disabled,
               'sandbox_workspace_write.writable_roots': readOnly ? [] : roots,
               'sandbox_workspace_write.network_access': false,
+              'sandbox_workspace_write.exclude_tmpdir_env_var': true,
+              'sandbox_workspace_write.exclude_slash_tmp': true,
             },
             dynamicTools: tools,
             developerInstructions: [
@@ -214,7 +217,20 @@ export async function* runCodex(
       } else if (id === 3) {
         if (
           result.sandbox?.type !== (readOnly ? 'readOnly' : 'workspaceWrite') ||
-          result.sandbox.networkAccess ||
+          result.sandbox.networkAccess !== false ||
+          !result.cwd ||
+          relative(cwd, result.cwd) !== '' ||
+          (!readOnly &&
+            (!result.sandbox.excludeTmpdirEnvVar ||
+              !result.sandbox.excludeSlashTmp ||
+              !Array.isArray(result.sandbox.writableRoots) ||
+              result.sandbox.writableRoots.length !== roots.length ||
+              roots.some(
+                p =>
+                  !result.sandbox.writableRoots.some(
+                    (r: string) => relative(p, r) === '',
+                  ),
+              ))) ||
           result.approvalPolicy !== 'never'
         )
           throw new Error('Codex did not apply the requested sandbox.');

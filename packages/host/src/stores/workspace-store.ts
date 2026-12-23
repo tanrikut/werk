@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, rmSync} from 'node:fs';
-import {basename, join} from 'node:path';
+import {existsSync, mkdirSync, realpathSync, rmSync} from 'node:fs';
+import {basename, join, relative} from 'node:path';
 
 import type {AgentStore} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
@@ -253,7 +253,33 @@ export class WorkspaceStore {
     )
       return [];
 
+    if (
+      !project.sources.length &&
+      threadId &&
+      this.thread(threadId)?.projectId === projectId
+    ) {
+      const mount = this.chatMount(threadId, false);
+
+      return mount ? [mount] : [];
+    }
+
     return sandboxMounts(project.sources, this.worktreeOf(projectId, threadId));
+  }
+
+  /** A folderless conversation has its own files. Never mount the parent or follow a junction. */
+  chatMount(threadId: string, create: boolean) {
+    if (!/^[a-z0-9_-]+$/i.test(threadId)) throw new Error('Invalid chat id.');
+    const root = join(realpathSync(this.dataDir), 'codex-chats');
+    const path = join(root, threadId);
+
+    for (const dir of [root, path]) {
+      if (create) mkdirSync(dir, {recursive: true});
+      else if (!existsSync(dir)) return undefined;
+      if (relative(dir, realpathSync(dir)))
+        throw new Error('Unexpected link in the chat workspace.');
+    }
+
+    return {name: 'chat', path};
   }
 
   /** A checkout's folders, whether or not a thread works in it: the worktree's copies of git folders, if it is one. */

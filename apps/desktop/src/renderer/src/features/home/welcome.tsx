@@ -16,6 +16,7 @@ import {type ReactNode, useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {ImportPanel} from '@/features/onboarding/import-panel';
 import type {FinishedImport} from '@/features/onboarding/import-step';
+import {useSettings} from '@/features/settings';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {moveTabFocus} from '@/lib/tab-keys';
@@ -209,11 +210,16 @@ export function Welcome({
   onCreateBot: (draft?: BotInput) => void;
 }): ReactNode {
   const isLocal = Boolean(local());
+  const settings = useSettings();
+  const canChat =
+    isLocal &&
+    (settings?.defaultModelId ?? settings?.models[0]?.id) === 'codex/chatgpt';
+
   const [tab, setTab] = useState<TabId>('workspace');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const openFolder = async () => {
+  const openFolder = async (chat = false) => {
     setError(null);
     const api = local();
 
@@ -226,6 +232,12 @@ export function Welcome({
     setBusy(true);
 
     try {
+      if (chat) {
+        await host.createProject({name: 'Codex Chats', sources: []});
+
+        return;
+      }
+
       const paths = await api.pickFolders();
       const first = paths?.[0];
       if (!paths || !first) return;
@@ -348,6 +360,16 @@ export function Welcome({
                 busy={busy}
                 onOpenFolder={() => void openFolder()}
               />
+            )}
+
+            {tab === 'workspace' && canChat && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void openFolder(true)}
+              >
+                Start chat without a folder
+              </Button>
             )}
 
             {tab === 'import' && (
