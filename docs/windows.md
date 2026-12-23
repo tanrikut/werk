@@ -11,7 +11,7 @@ npx --yes pnpm@12.4.2 install --frozen-lockfile
 npx --yes pnpm@12.4.2 --filter @n8n-werk/desktop dist:win
 ```
 
-The unsigned installer is under `apps/desktop/dist`. The Windows build uses the x64 binaries supplied by the locked packages, including node-pty. For development, run `npx --yes pnpm@12.4.2 desktop`.
+The unsigned installer is under `apps/desktop/dist`. The Windows build uses the x64 binaries supplied by the locked packages, including node-pty. It keeps the app outside ASAR so the server can start the PostgreSQL executables from regular Windows paths. For development, run `npx --yes pnpm@12.4.2 desktop`.
 
 ## Start a Codex session
 
