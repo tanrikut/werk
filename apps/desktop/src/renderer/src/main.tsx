@@ -55,6 +55,16 @@ void loadTerminalDefaults();
 // rather than show a blank window.
 const root = document.getElementById('root')!;
 
+if (host.platform === 'win32') {
+  const status = document.createElement('div');
+  status.setAttribute('role', 'status');
+  status.style.cssText =
+    'height:100vh;display:grid;place-items:center;font:14px system-ui;color:GrayText;background:Canvas;color-scheme:light dark';
+
+  status.textContent = 'Starting n8n Werk… Preparing your local workspace.';
+  root.replaceChildren(status);
+}
+
 if ((window.n8nWerk ?? window.n8nLoop)?.movingData) {
   root.innerHTML =
     '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark">Moving your data into the new storage. This takes a few seconds, once.</div>';

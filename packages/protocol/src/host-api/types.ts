@@ -1204,6 +1204,7 @@ export type ToolTab = TerminalTab;
 
 export interface TerminalTab {
   kind: 'terminal';
+  program?: 'codex';
   id: string;
   /** The thread it belongs to: its id, or `new:<projectId>` while opened on a new thread's page. */
   owner: string;

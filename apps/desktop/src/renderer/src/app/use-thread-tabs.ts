@@ -277,6 +277,7 @@ export function useThreadTabs({
   /** Opens a terminal in a tab, in front; resolves to the tab's id, or nothing when none could open. */
   const openTerminalTab = async (
     folderIndex?: number,
+    program?: 'codex',
   ): Promise<string | undefined> => {
     if (!place || !shells || !explorerKey) return undefined;
 
@@ -285,6 +286,7 @@ export function useThreadTabs({
         place,
         explorerKey,
         folderIndex,
+        program,
       );
 
       selectTab(id);

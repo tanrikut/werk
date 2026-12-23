@@ -27,6 +27,25 @@ const main = {projectId: 'p', worktreeId: null};
 const worktree = {projectId: 'p', worktreeId: 'w'};
 const roku = {name: 'roku', path: '/code/roku'};
 
+test('a restarted Codex tab uses Codex in the same checkout', () => {
+  const {terminals} = fakeTerminals();
+  const launches: unknown[] = [];
+
+  terminals.start = (path, program) => {
+    launches.push([path, program]);
+
+    return String(launches.length);
+  };
+
+  const tabs = new Tabs(terminals, () => {});
+  const tab = tabs.openTerminal(main, roku, 'thread', 'codex');
+  tabs.restart(main, tab.id);
+  assert.deepEqual(launches, [
+    [roku.path, 'codex'],
+    [roku.path, 'codex'],
+  ]);
+});
+
 test('each checkout has its own tabs, and several terminals can share a folder', () => {
   const {terminals, started} = fakeTerminals();
   const pushes: PlaceTabs[] = [];

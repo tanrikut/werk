@@ -783,6 +783,16 @@ export function NewArtifact({
           versions: a.versions.length,
         };
       })}
+      onNewCodex={
+        local
+          ? leaving(
+              (i: number) =>
+                void tabs
+                  .openTerminalTab(i, 'codex')
+                  .then(id => id && nav.placeNew(id)),
+            )
+          : undefined
+      }
       onNewTerminal={
         hasShell
           ? leaving(

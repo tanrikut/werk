@@ -33,7 +33,12 @@ export class Tabs {
   }
 
   /** A new terminal tab for `owner`'s thread, with a shell started in `folder`. */
-  openTerminal(place: Place, folder: Folder, owner: string): TerminalTab {
+  openTerminal(
+    place: Place,
+    folder: Folder,
+    owner: string,
+    program?: 'codex',
+  ): TerminalTab {
     const tabs = this.list(place);
     const same = tabs.filter(
       t =>
@@ -46,9 +51,14 @@ export class Tabs {
       kind: 'terminal',
       id: randomUUID(),
       owner,
-      title: same ? `${folder.name} ${same + 1}` : folder.name,
+      title: program
+        ? `Codex · ${folder.name}`
+        : same
+          ? `${folder.name} ${same + 1}`
+          : folder.name,
+      program,
       folder,
-      terminalId: this.terminals.start(folder.path),
+      terminalId: this.terminals.start(folder.path, program),
       exited: false,
     };
 
@@ -63,7 +73,7 @@ export class Tabs {
     if (tab.kind !== 'terminal') return tab;
     const next: TerminalTab = {
       ...tab,
-      terminalId: this.terminals.start(tab.folder.path),
+      terminalId: this.terminals.start(tab.folder.path, tab.program),
       exited: false,
     };
 

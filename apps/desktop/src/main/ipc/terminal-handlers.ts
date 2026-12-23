@@ -21,12 +21,12 @@ export function terminalHandlers(
       return tabs.list(place);
     },
 
-    async openTerminalTab(place, owner, index = 0) {
+    async openTerminalTab(place, owner, index = 0, program) {
       const folder = (await folders(place))[index];
       if (!folder)
         throw new Error("That folder isn't in this workspace anymore.");
 
-      return tabs.openTerminal(place, folder, owner);
+      return tabs.openTerminal(place, folder, owner, program);
     },
 
     restartTab(place, id) {

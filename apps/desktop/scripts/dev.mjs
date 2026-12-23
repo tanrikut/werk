@@ -121,6 +121,8 @@ async function startDevPostgres() {
   const user = 'postgres';
   const password = 'loop-local-pg';
   const pg = new EmbeddedPostgres({
+    // Match the packaged cluster even on Windows with a non-ASCII locale name.
+    initdbFlags: ['-E', 'UTF8', '--no-locale'],
     databaseDir,
     port,
     user,
@@ -152,11 +154,17 @@ async function startDevPostgres() {
   };
 }
 
+// A .cmd shim cannot be spawned directly on Windows. Run the CLI with Node.
+const vitePackage = createRequire(import.meta.url).resolve(
+  'electron-vite/package.json',
+);
+
+const viteCli = join(dirname(vitePackage), 'bin', 'electron-vite.js');
 const pg = await startDevPostgres();
 
 const child = spawn(
-  'electron-vite',
-  ['dev', '--watch', ...process.argv.slice(2)],
+  process.execPath,
+  [viteCli, 'dev', '--watch', ...process.argv.slice(2)],
   {
     stdio: 'inherit',
     env: {

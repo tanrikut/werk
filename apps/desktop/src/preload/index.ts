@@ -62,9 +62,13 @@ const server = process.argv.includes(SERVER_ARG);
 const mainCalls = new Set<string>(MAIN_CALLS);
 const serverListeners = new Map<string, Set<Listener>>();
 /** Longest a renderer waits for its initial host port before surfacing a startup error. */
-const CONNECT_TIMEOUT_MS = process.argv.includes(MOVING_DATA_ARG)
-  ? 60_000
-  : 20_000;
+// Windows may spend over 30s initializing the embedded database on first launch.
+const CONNECT_TIMEOUT_MS =
+  process.platform === 'win32'
+    ? 120_000
+    : process.argv.includes(MOVING_DATA_ARG)
+      ? 60_000
+      : 20_000;
 
 interface PendingConnection {
   resolve: () => void;

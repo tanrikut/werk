@@ -89,6 +89,15 @@ import {
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, hiddenWindow, MainWindow} from './window';
 
+// Windows launchers can exit while Electron still logs IPC errors to their pipes.
+if (process.platform === 'win32') {
+  for (const output of [process.stdout, process.stderr]) {
+    output?.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code !== 'EPIPE') throw err;
+    });
+  }
+}
+
 // Keep all packaged Linux renderers sandboxed, even when a third-party launcher
 // supplies a Chromium sandbox override. Development and other platforms are unchanged.
 if (app.isPackaged && process.platform === 'linux') app.enableSandbox();
