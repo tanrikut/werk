@@ -11,7 +11,7 @@ import {
   parseShellArgs,
   TerminalConfigStore,
 } from '../src/main/terminal-config.ts';
-import {codexEnv, Terminals} from '../src/main/terminals.ts';
+import {Terminals} from '../src/main/terminals.ts';
 import {
   parseCssFontSizePx,
   parseCssLineHeightPx,
@@ -140,24 +140,6 @@ test('CSS font size and line height parsers handle px, %, unitless, and reject m
   assert.equal(parseCssLineHeightPx('1.5', 14), 21);
   assert.equal(parseCssLineHeightPx('150%', 14), 21);
   assert.equal(parseCssLineHeightPx('1.5rem', 14), null);
-});
-
-test('standalone Codex does not inherit the desktop Core identity', () => {
-  for (const key of [
-    'CODEX_WINDOWS_REGISTERED_CORE',
-    'CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY',
-  ]) {
-    const previous = process.env[key];
-
-    try {
-      process.env[key] = 'desktop-only';
-      assert.equal(codexEnv()[key], undefined);
-      assert.equal(process.env[key], 'desktop-only');
-    } finally {
-      if (previous === undefined) delete process.env[key];
-      else process.env[key] = previous;
-    }
-  }
 });
 
 test('what is written before the shell starts is typed once it does', async () => {

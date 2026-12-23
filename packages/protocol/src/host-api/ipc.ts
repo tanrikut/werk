@@ -1366,7 +1366,6 @@ export const invokes = {
       Place,
       z.string().min(1).max(200),
       z.number().int().min(0).max(10_000).optional(),
-      z.literal('codex').optional(),
     ]),
   ),
   /** Starts a fresh shell for a terminal tab whose shell ended. */

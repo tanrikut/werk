@@ -7,7 +7,6 @@ import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
 import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
-import {PLATFORM} from '@/lib/platform';
 import {shortcutHint} from '@/lib/shortcuts';
 
 /** One of the thread's artifacts, as the page lists it. */
@@ -54,7 +53,6 @@ export function NewArtifactPage({
   folders,
   artifacts,
   onNewTerminal,
-  onNewCodex,
   onNewBrowser,
   onOpenArtifact,
   onOpenExplorer,
@@ -69,7 +67,6 @@ export function NewArtifactPage({
   artifacts: ArtifactChoice[];
   /** Absent when the host can't run terminals. */
   onNewTerminal?: (folderIndex: number) => void;
-  onNewCodex?: (folderIndex: number) => void;
   /** Absent when the host has no built-in browser, or the thread isn't saved yet. */
   onNewBrowser?: () => void;
   onOpenArtifact: (group: string) => void;
@@ -99,17 +96,6 @@ export function NewArtifactPage({
     : [];
 
   // Folders are addressed by position, and names can repeat.
-  if (onNewCodex && PLATFORM === 'win32')
-    create.push(
-      ...(folders.length <= 1 ? [null] : folders).map((name, i) => ({
-        key: `codex:${i}`,
-        icon: <TerminalIcon size={16} />,
-        title: name ? `Start Codex in ${name}` : 'Start Codex',
-        note: 'Codex CLI · workspace-write',
-        run: () => onNewCodex(i),
-      })),
-    );
-
   if (onNewTerminal)
     create.push(
       ...(folders.length <= 1 ? [null] : folders).map((name, i) => ({

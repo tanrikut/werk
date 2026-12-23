@@ -64,6 +64,7 @@ import {
 } from '@n8n-werk/protocol/host-api/types';
 import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 
+import {CODEX_ID, codexConfig, localCodex} from '../codex-chat';
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
@@ -270,6 +271,7 @@ export class SettingsStore {
   private readonly flagDefaults: HostEnv['featureFlags'];
   private readonly cloudManaged: boolean;
   private readonly cloudOnly: boolean;
+  private readonly hasCodex: boolean;
   private readonly dataDir: string;
   private readonly installHostId: string;
 
@@ -297,6 +299,12 @@ export class SettingsStore {
     this.flagDefaults = env.featureFlags;
     this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
     this.cloudOnly = Boolean(env.cloudOnly);
+    this.hasCodex =
+      !this.cloudOnly &&
+      'desktop' in env &&
+      Boolean(env.desktop) &&
+      Boolean(localCodex());
+
     this.dataDir = env.dataDir;
     this.installHostId = hostId(env.dataDir);
     this.data = {...DEFAULTS, credentials: [], models: []};
@@ -882,6 +890,7 @@ export class SettingsStore {
       }
     }
 
+    if (this.hasCodex) models.set(CODEX_ID, codexConfig);
     this.available = models;
 
     return models;
@@ -948,6 +957,7 @@ export class SettingsStore {
     | undefined {
     const model = this.model(id);
     if (!model) return undefined;
+    if (model.id === CODEX_ID) return undefined;
     const credential = this.data.credentials.find(
       c => c.id === model.credentialId,
     );
@@ -2107,7 +2117,7 @@ export class SettingsStore {
           (credential.adapter === 'google-vertex' &&
             credential.project &&
             credential.location)
-        : findApiKey(config);
+        : config.id === CODEX_ID || findApiKey(config);
 
       return {
         id: config.id,
@@ -2144,7 +2154,9 @@ export class SettingsStore {
       network: this.network,
       credentials,
       models,
-      defaultModelId: this.data.defaultModelId,
+      defaultModelId:
+        this.data.defaultModelId ??
+        (available[0]?.id === CODEX_ID ? CODEX_ID : null),
       favoriteModels: this.favoriteModels,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,

@@ -17,6 +17,7 @@ import {allowedFolders, type PermissionRule} from '@n8n-werk/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-werk/sandbox';
 
 import {CloudSetupError, type CloudThreads} from './cloud/cloud';
+import {CODEX_ID, codexChat} from './codex-chat';
 import {sandboxMounts, sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
@@ -207,6 +208,37 @@ export function resolveRuntime(
 
   const config = settings.modelFor(thread?.modelId);
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
+
+  if (config.id === CODEX_ID) {
+    if (placement !== 'local' || botDir || thread?.orchestratorGroupId)
+      throw new ProjectError('Codex requires a local project chat.');
+    const mounts = store.mounts(projectId, threadId);
+    if (mounts.length !== 1)
+      throw new ProjectError(
+        'Select a project with one local folder to use Codex.',
+      );
+    const resolved = codexChat(mounts[0]!.path, () => {
+      const policy =
+        (threadId ? store.thread(threadId)?.policy : undefined) ??
+        settings.policy;
+
+      return policy === 'read-only' || policy === 'ask';
+    });
+
+    return {
+      ...resolved,
+      threadContextLimit: null,
+      modelId: config.id,
+      effort: null,
+      fast: false,
+      modelName: config.name,
+      inputs: {image: false, pdf: false},
+      placement,
+      sandbox,
+      memoryModel: undefined,
+    };
+  }
+
   const connection = settings.connection(config.id);
 
   if (!connection) {

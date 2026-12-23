@@ -1,8 +1,7 @@
-import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {accessSync, chmodSync, constants, existsSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {delimiter, dirname, isAbsolute, join} from 'node:path';
+import {dirname, join} from 'node:path';
 
 import type {
   TerminalShellConfig,
@@ -24,7 +23,6 @@ const BUFFER_SLACK = 64 * 1024;
 const SEND_MS = 16;
 
 interface Shell {
-  program?: 'codex';
   id: string;
   path: string;
   /** Null until the tab reports its size: see `start`. */
@@ -60,10 +58,9 @@ export class Terminals {
    * shell that draws its first prompt at a guessed size and is resized straight after leaves zsh's inverted `%`
    * (its missing-newline mark) on screen.
    */
-  start(path: string, program?: 'codex'): string {
+  start(path: string): string {
     if (!existsSync(path)) throw new Error(`${path} doesn't exist.`);
     const shell: Shell = {
-      program,
       id: randomUUID(),
       path,
       pty: null,
@@ -81,7 +78,7 @@ export class Terminals {
   }
 
   private spawn(shell: Shell, cols: number, rows: number): void {
-    const config = shell.program === 'codex' ? undefined : this.getConfig?.();
+    const config = this.getConfig?.();
     const command = config?.shell.trim() || shellCommand();
     const args = config?.args.trim()
       ? parseShellArgs(config.args)
@@ -91,26 +88,13 @@ export class Terminals {
 
     try {
       ensureSpawnHelper();
-      const codex = shell.program === 'codex';
-      shell.pty = spawn(
-        codex ? codexExecutable() : command,
-        codex
-          ? [
-              '--no-daemon',
-              '--sandbox',
-              'workspace-write',
-              '--ask-for-approval',
-              'on-request',
-            ]
-          : args,
-        {
-          name: 'xterm-256color',
-          cols,
-          rows,
-          cwd: shell.path,
-          env: codex ? codexEnv() : shellEnv(config?.env),
-        },
-      );
+      shell.pty = spawn(command, args, {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: shell.path,
+        env: shellEnv(config?.env),
+      });
     } catch (err) {
       this.output(
         shell,
@@ -256,59 +240,6 @@ function ensureSpawnHelper(): void {
       }
     }
   }
-}
-
-export function codexEnv(): Record<string, string> {
-  const env = shellEnv();
-  // The desktop app's registered Core identity belongs to its own process tree.
-  // A new standalone CLI must initialize its own Windows sandbox.
-  delete env.CODEX_WINDOWS_REGISTERED_CORE;
-  delete env.CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY;
-
-  return env;
-}
-
-function codexExecutable(): string {
-  // Never resolve an executable from the project directory.
-  const candidates = [
-    process.env.WERK_CODEX_EXE,
-    process.resourcesPath && join(process.resourcesPath, 'codex', 'codex.exe'),
-    ...(process.env.PATH ?? '')
-      .split(delimiter)
-      .filter(isAbsolute)
-      .map(dir => join(dir, 'codex.exe')),
-  ];
-
-  const file = candidates.find(p => p && isAbsolute(p) && existsSync(p));
-  if (file) return file;
-
-  // Explorer launches do not inherit the Codex desktop app's PATH.
-  if (process.platform === 'win32' && process.env.SystemRoot) {
-    try {
-      const dir = execFileSync(
-        join(
-          process.env.SystemRoot,
-          'System32/WindowsPowerShell/v1.0/powershell.exe',
-        ),
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          '(Get-AppxPackage OpenAI.Codex).InstallLocation',
-        ],
-        {encoding: 'utf8', windowsHide: true, timeout: 10000},
-      ).trim();
-
-      const exe = join(dir, 'app/resources/codex.exe');
-      if (isAbsolute(dir) && existsSync(exe)) return exe;
-    } catch {
-      // Fall through to the explicit configuration hint.
-    }
-  }
-
-  throw new Error(
-    'Set WERK_CODEX_EXE to the full path of codex.exe and restart Werk.',
-  );
 }
 
 function shellCommand(): string {
