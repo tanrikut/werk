@@ -13,14 +13,16 @@ npx --yes pnpm@12.4.2 --filter @n8n-werk/desktop dist:win
 
 The unsigned installer is under `apps/desktop/dist`. The Windows build uses the x64 binaries supplied by the locked packages, including node-pty. It keeps the app outside ASAR so the server can start the PostgreSQL executables from regular Windows paths. For development, run `npx --yes pnpm@12.4.2 desktop`.
 
-## Use Codex in chat
+## Use Codex App Server in chat and bots
 
-Install Codex CLI with support for `--no-daemon` and use `codex login` to sign in with ChatGPT. Verify the account with `codex login status`. In Werk open a project containing one local folder, choose **Codex (ChatGPT)** in the composer and send a normal text message. If no other models are configured it is the default. Restart Werk if you install Codex while it is open.
+Install a Codex CLI with App Server support (tested with 0.180.0-alpha.5). Use `codex login` to sign in with ChatGPT and check `codex login status`. Restart Werk after installing Codex. Werk finds codex.exe via WERK_CODEX_EXE, PATH or the installed OpenAI.Codex Windows package.
 
-Werk locates codex.exe through WERK_CODEX_EXE, PATH or the installed OpenAI.Codex Windows package. Chat uses noninteractive Codex execution. It removes the API key environment variables from the child process. The CLI manages sign-in. Never paste credentials into a chat.
+Open a local project with one folder and choose **Codex (ChatGPT)** in the composer. It is the default when no other models are configured. For a local bot, select the same model, set the job, folders and policy, then send a message or run a routine. The first available folder is the working directory. Additional bot folders are writable in Auto mode. A bot with no extra folders uses its own folder.
 
-Each message starts an ephemeral Codex run in the selected folder or worktree. Werk keeps the visible history and supplies recent text for follow-up questions (up to 24 previous messages and 64,000 characters). Progress and the final response appear in the conversation. Files and tool calls are handled by Codex. Attachments, Werk tools, bots, cloud projects and interactive escalation are outside this integration.
+Werk starts a hidden App Server over stdio per turn and checks for ChatGPT authentication. API key environment variables are removed. The model still requires an online ChatGPT account and consumes plan usage. No Werk cloud machine is used. Werk keeps the conversation and supplies up to 24 earlier messages with a 64,000 character text budget to each ephemeral thread.
 
-Read-only and Ask use the read-only Codex sandbox. Auto and Yolo use workspace-write. Escalation is disabled in both cases. To edit a project use Auto.
+Via the paperclip or paste, attach images (PNG, JPEG, GIF, WebP) or files. Images go to the model. Other files are copied from Werk storage to a temporary directory for Codex to read with its local tools. The copies are removed after the turn. Reading formats like PDF or Office depends on available local tools. File contents read by Codex may be sent to the model. Werk's attachment limits apply.
 
-To run the optional subscription test from packages/host, set WERK_LIVE_CODEX=1 and run `node --import tsx --import ./raw-loader.mjs --test test/codex-chat.test.ts`. This sends a real request against a temporary project and consumes plan usage.
+Read-only and Ask use the read-only Codex sandbox. Auto and Yolo use workspace-write. Escalation and sandbox network access are disabled. The adapter turns off Codex apps, plugins, web search and configured MCP servers. Werk tool calls, inter-bot delegation, interactive approvals, cloud projects and orchestrator threads are outside this adapter.
+
+For the opt-in live test from packages/host, set WERK_LIVE_CODEX=1 and run `node --import tsx --import ./raw-loader.mjs --test test/codex-chat.test.ts`. It uses a temporary project to exercise edits, a bot with CSV and PNG attachments, a manual routine run and a read-only bot.

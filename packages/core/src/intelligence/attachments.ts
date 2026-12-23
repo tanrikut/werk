@@ -18,6 +18,8 @@ export type AttachmentReader = (id: string) => Promise<Uint8Array>;
 export interface ModelInputs {
   image: boolean;
   pdf: boolean;
+  /** Local adapters that can stage arbitrary files for their sandbox. */
+  localFiles?: boolean;
 }
 
 /** Text files up to this size are pasted into the message; larger ones are only named. */
@@ -66,7 +68,7 @@ export async function userContent(
       ? inputs.image
       : a.mediaType === 'application/pdf' && inputs.pdf;
 
-    if (readable) {
+    if (readable || inputs.localFiles) {
       parts.push({
         type: PART.file,
         data: ref,

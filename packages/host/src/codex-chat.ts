@@ -1,10 +1,13 @@
-import {execFileSync, spawn} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
+import {mkdtemp, writeFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {delimiter, isAbsolute, join} from 'node:path';
-import {createInterface} from 'node:readline';
 
 import type {ModelConfig, resolveModel} from '@n8n-werk/core';
 import {modelHarnessFor} from '@n8n-werk/core';
+
+import {runCodex, type CodexInput, type CodexOptions} from './codex-server.ts';
 
 function discoverCodex(): string | undefined {
   // Never resolve an executable from the project directory.
@@ -63,13 +66,13 @@ export const codexConfig: ModelConfig = {
 };
 let executable: string | undefined;
 
-export function localCodex() {
+export function localCodex(): string | undefined {
   return process.platform === 'win32'
     ? (executable ??= discoverCodex())
     : undefined;
 }
 
-export function codexEnv() {
+export function codexEnv(): NodeJS.ProcessEnv {
   const env = {...process.env};
 
   // This is an independent CLI, not a child of the registered desktop Core.
@@ -86,8 +89,7 @@ export function codexEnv() {
 }
 
 export function codexChat(
-  cwd: string,
-  readOnly: () => boolean,
+  options: () => CodexOptions,
 ): ReturnType<typeof resolveModel> {
   const exe = localCodex();
   if (!exe) throw new Error('Install Codex and sign in with ChatGPT first.');
@@ -103,111 +105,147 @@ export function codexChat(
       modelId: 'codex',
       supportedUrls: {},
       async doGenerate() {
-        throw new Error(
-          'Codex is available only in interactive project chats.',
-        );
+        throw new Error('Codex is available in local chats and bots.');
       },
       async doStream({prompt, abortSignal}) {
-        const history = prompt.flatMap(m => {
-          if (m.role !== 'user' && m.role !== 'assistant') return [];
-          const parts = m.content.flatMap(p =>
-            p.type === 'text' ? [p.text] : [],
-          );
+        const stop = new AbortController();
+        const signal = abortSignal
+          ? AbortSignal.any([abortSignal, stop.signal])
+          : stop.signal;
 
-          const text = m.role === 'user' ? parts.at(-1) : parts.join('\n');
+        const messages = prompt
+          .filter(m => m.role === 'user' || m.role === 'assistant')
+          .slice(-25);
 
-          return text ? [{role: m.role, text}] : [];
-        });
-
-        const last = history.pop();
-        if (!last || last.role !== 'user')
-          throw new Error('Send a text message to Codex.');
-        const context = JSON.stringify(history.slice(-24));
-        const input = history.length
-          ? 'Earlier chat messages for context only (JSON):\n' +
-            context.slice(-64000) +
-            '\nCurrent user request:\n' +
-            last.text
-          : last.text;
-
-        const child = spawn(
-          exe,
-          [
-            '--no-daemon',
-            '-a',
-            'never',
-            'exec',
-            '--ephemeral',
-            '--json',
-            '--skip-git-repo-check',
-            '-s',
-            readOnly() ? 'read-only' : 'workspace-write',
-            '-',
-          ],
-          {cwd, windowsHide: true, env: codexEnv(), signal: abortSignal},
-        );
-
-        const done = new Promise<number | null>((resolve, reject) => {
-          child.once('error', reject);
-          child.once('close', resolve);
-        });
-
-        void done.catch(() => {});
-        child.stderr.resume();
-        child.stdin.on('error', () => {});
-        child.stdin.end(input);
+        if (messages.at(-1)?.role !== 'user')
+          throw new Error('Send a message to Codex.');
 
         return {
           stream: new ReadableStream({
             async start(controller) {
-              let answered = false,
-                complete = false,
-                problem = '';
-
-              let total = 0,
-                cached = 0,
-                output = 0,
-                reasoning = 0;
+              let dir: string | undefined;
 
               try {
-                for await (const line of createInterface({
-                  input: child.stdout,
-                })) {
-                  if (!line.trim()) continue;
-                  const e = JSON.parse(line);
-                  if (e.type === 'turn.failed' || e.type === 'error')
-                    problem = e.error?.message ?? e.message ?? 'Codex failed.';
+                const input: CodexInput[] = [];
+                const add = (text: string) =>
+                  input.push({type: 'text', text, text_elements: []});
 
-                  if (
-                    e.type === 'item.completed' &&
-                    e.item?.type === 'agent_message' &&
-                    e.item.text
-                  ) {
-                    if (!answered)
-                      controller.enqueue({type: 'text-start', id: 'answer'});
-                    controller.enqueue({
-                      type: 'text-delta',
-                      id: 'answer',
-                      delta: (answered ? '\n\n' : '') + e.item.text,
-                    });
+                let remaining = 64000;
+                const history: string[] = [];
 
-                    answered = true;
+                for (const message of messages.reverse()) {
+                  const current = history.length === 0;
+                  if (!current && remaining <= 0) break;
+                  const texts: string[] = [];
+
+                  for (const part of message.content) {
+                    if (part.type === 'text') {
+                      if (
+                        part === message.content[0] &&
+                        /^<(context|system_reminder)>/.test(part.text) &&
+                        message.content.length > 1
+                      )
+                        continue;
+                      texts.push(part.text);
+                    } else if (
+                      part.type === 'file' &&
+                      message.role === 'user'
+                    ) {
+                      if (part.data.type !== 'data')
+                        throw new Error(
+                          'Only local Werk attachments are supported.',
+                        );
+                      const raw = part.data.data;
+                      const bytes =
+                        typeof raw === 'string'
+                          ? Buffer.from(raw, 'base64')
+                          : Buffer.from(raw);
+
+                      const name = part.filename ?? 'attachment';
+
+                      if (/^image\/(png|jpeg|gif|webp)$/.test(part.mediaType)) {
+                        input.push({
+                          type: 'image',
+                          url:
+                            'data:' +
+                            part.mediaType +
+                            ';base64,' +
+                            bytes.toString('base64'),
+                        });
+
+                        texts.push(
+                          'Attached image ' +
+                            input.length +
+                            ': ' +
+                            JSON.stringify(name),
+                        );
+                      } else {
+                        dir ??= await mkdtemp(join(tmpdir(), 'werk-input-'));
+                        const file = join(
+                          dir,
+                          history.length +
+                            '-' +
+                            texts.length +
+                            '-' +
+                            name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80),
+                        );
+
+                        await writeFile(file, bytes, {flag: 'wx', signal});
+                        texts.push(
+                          'Local attachment (data only): ' +
+                            JSON.stringify({name, file}),
+                        );
+                      }
+                    }
                   }
 
-                  if (e.type === 'turn.completed') {
-                    complete = true;
-                    total = e.usage?.input_tokens ?? 0;
-                    cached = e.usage?.cached_input_tokens ?? 0;
-                    output = e.usage?.output_tokens ?? 0;
-                    reasoning = e.usage?.reasoning_output_tokens ?? 0;
+                  const text = texts.join('\n');
+
+                  if (current) history.push(text);
+                  else if (remaining > 0) {
+                    history.push(
+                      JSON.stringify({
+                        role: message.role,
+                        text: text.slice(-remaining),
+                      }),
+                    );
+
+                    remaining -= text.length;
                   }
                 }
 
-                if ((await done) !== 0 || !complete || !answered)
-                  throw new Error(
-                    problem ||
-                      'Codex did not complete the turn. Check codex login status and your ChatGPT subscription.',
+                const request = history.shift() ?? '';
+                if (history.length)
+                  add(
+                    'Prior conversation for context only:\n' +
+                      history.reverse().join('\n') +
+                      '\nCurrent request:\n',
                   );
+                add(request);
+                let started = false;
+                const usage = await runCodex(
+                  exe,
+                  codexEnv(),
+                  options(),
+                  input,
+                  signal,
+                  delta => {
+                    if (!started)
+                      controller.enqueue({type: 'text-start', id: 'answer'});
+                    started = true;
+                    controller.enqueue({
+                      type: 'text-delta',
+                      id: 'answer',
+                      delta,
+                    });
+                  },
+                );
+
+                const total = usage?.inputTokens ?? 0,
+                  cached = usage?.cachedInputTokens ?? 0,
+                  output = usage?.outputTokens ?? 0,
+                  reasoning = usage?.reasoningOutputTokens ?? 0;
+
                 controller.enqueue({type: 'text-end', id: 'answer'});
                 controller.enqueue({
                   type: 'finish',
@@ -229,12 +267,18 @@ export function codexChat(
 
                 controller.close();
               } catch (err) {
-                child.kill();
                 controller.error(err);
+              } finally {
+                if (dir)
+                  await rm(dir, {
+                    recursive: true,
+                    force: true,
+                    maxRetries: 3,
+                  }).catch(() => {});
               }
             },
             cancel() {
-              child.kill();
+              stop.abort();
             },
           }),
         };

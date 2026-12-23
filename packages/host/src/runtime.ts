@@ -154,6 +154,7 @@ export function resolveRuntime(
   botDir?: string,
   /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
   readOnly: readonly string[] = [],
+  currentBot?: () => {name: string; job: string; policy: string} | undefined,
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -210,19 +211,39 @@ export function resolveRuntime(
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
 
   if (config.id === CODEX_ID) {
-    if (placement !== 'local' || botDir || thread?.orchestratorGroupId)
+    if (placement !== 'local' || cloud?.only || thread?.orchestratorGroupId)
       throw new ProjectError('Codex requires a local project chat.');
-    const mounts = store.mounts(projectId, threadId);
-    if (mounts.length !== 1)
-      throw new ProjectError(
-        'Select a project with one local folder to use Codex.',
-      );
-    const resolved = codexChat(mounts[0]!.path, () => {
+    const resolved = codexChat(() => {
+      const bot = currentBot?.();
+      if (botDir && !bot) throw new ProjectError('Bot no longer available.');
+      const paths = store
+        .mounts(projectId, threadId)
+        .map(m => m.path)
+        .filter(p => p && existsSync(p));
+
+      const cwd = paths[0] ?? botDir;
+      if (!cwd || (!botDir && paths.length !== 1))
+        throw new ProjectError(
+          'Select a project with one local folder to use Codex.',
+        );
       const policy =
+        bot?.policy ??
         (threadId ? store.thread(threadId)?.policy : undefined) ??
         settings.policy;
 
-      return policy === 'read-only' || policy === 'ask';
+      return {
+        cwd,
+        roots: paths.slice(1),
+        readOnly: policy === 'read-only' || policy === 'ask',
+        instructions: bot
+          ? 'You are the local Werk bot ' +
+            JSON.stringify(bot.name) +
+            '. Your folders: ' +
+            JSON.stringify(paths) +
+            '\nYour standing job:\n' +
+            bot.job
+          : undefined,
+      };
     });
 
     return {
@@ -232,7 +253,7 @@ export function resolveRuntime(
       effort: null,
       fast: false,
       modelName: config.name,
-      inputs: {image: false, pdf: false},
+      inputs: {image: true, pdf: true, localFiles: true},
       placement,
       sandbox,
       memoryModel: undefined,

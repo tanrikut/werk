@@ -1596,6 +1596,7 @@ export class AppContext {
       botRules,
       botDir,
       readOnly,
+      bot ? () => this.bots.ofProject(projectId) : undefined,
     );
 
     return {
