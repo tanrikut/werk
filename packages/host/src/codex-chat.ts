@@ -7,7 +7,13 @@ import {delimiter, isAbsolute, join} from 'node:path';
 import type {ModelConfig, resolveModel} from '@n8n-werk/core';
 import {modelHarnessFor} from '@n8n-werk/core';
 
-import {runCodex, type CodexInput, type CodexOptions} from './codex-server.ts';
+import {
+  runCodex,
+  type CodexInput,
+  type CodexOptions,
+  type ToolReply,
+  type WerkTool,
+} from './codex-server.ts';
 
 function discoverCodex(): string | undefined {
   // Never resolve an executable from the project directory.
@@ -88,11 +94,184 @@ export function codexEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+interface Exchange {
+  stream: ReturnType<typeof runCodex>;
+  stop: AbortController;
+  dir?: string;
+}
+interface Waiting extends Exchange {
+  callId: string;
+  release: () => void;
+}
+
+async function dispose(state: Exchange) {
+  state.stop.abort();
+  await state.stream.return(undefined).catch(() => {});
+  if (state.dir)
+    await rm(state.dir, {recursive: true, force: true, maxRetries: 3}).catch(
+      () => {},
+    );
+}
+
+type Model = Extract<
+  ReturnType<typeof resolveModel>['model'],
+  {specificationVersion: 'v4'}
+>;
+type Prompt = Parameters<Model['doStream']>[0]['prompt'];
+type ToolPart = Extract<
+  Extract<Prompt[number], {role: 'tool'}>['content'][number],
+  {type: 'tool-result'}
+>;
+
+function toolReply(output: ToolPart['output']): ToolReply {
+  const success =
+    !output.type.startsWith('error') && output.type !== 'execution-denied';
+
+  const contentItems: ToolReply['contentItems'] = [];
+
+  if (output.type === 'content') {
+    for (const item of output.value) {
+      if (item.type === 'text')
+        contentItems.push({type: 'inputText', text: item.text});
+      else if (
+        item.type === 'file' &&
+        item.mediaType.startsWith('image/') &&
+        item.data.type === 'data'
+      ) {
+        const bytes = item.data.data;
+        contentItems.push({
+          type: 'inputImage',
+          imageUrl:
+            'data:' +
+            item.mediaType +
+            ';base64,' +
+            (typeof bytes === 'string'
+              ? bytes
+              : Buffer.from(bytes).toString('base64')),
+        });
+      }
+    }
+  } else {
+    const value =
+      output.type === 'execution-denied'
+        ? (output.reason ?? 'Action denied')
+        : output.value;
+
+    contentItems.push({
+      type: 'inputText',
+      text: typeof value === 'string' ? value : JSON.stringify(value),
+    });
+  }
+
+  return {success, contentItems};
+}
+
+// Attachments live for the entire Codex turn, including the intervening Werk tool steps.
+async function prepareInput(
+  prompt: Prompt,
+  state: Exchange,
+  input: CodexInput[],
+  signal: AbortSignal,
+) {
+  const messages = prompt
+    .filter(m => m.role === 'user' || m.role === 'assistant')
+    .slice(-25);
+
+  if (messages.at(-1)?.role !== 'user')
+    throw new Error('Send a message to Codex.');
+
+  const add = (text: string) =>
+    input.push({type: 'text', text, text_elements: []});
+
+  let remaining = 64000;
+  const history: string[] = [];
+
+  for (const message of messages.reverse()) {
+    const current = history.length === 0;
+    if (!current && remaining <= 0) break;
+    const texts: string[] = [];
+
+    for (const part of message.content) {
+      if (part.type === 'text') {
+        if (
+          part === message.content[0] &&
+          /^<(context|system_reminder)>/.test(part.text) &&
+          message.content.length > 1
+        )
+          continue;
+        texts.push(part.text);
+      } else if (part.type === 'file' && message.role === 'user') {
+        if (part.data.type !== 'data')
+          throw new Error('Only local Werk attachments are supported.');
+        const raw = part.data.data;
+        const bytes =
+          typeof raw === 'string'
+            ? Buffer.from(raw, 'base64')
+            : Buffer.from(raw);
+
+        const name = part.filename ?? 'attachment';
+
+        if (/^image\/(png|jpeg|gif|webp)$/.test(part.mediaType)) {
+          input.push({
+            type: 'image',
+            url:
+              'data:' + part.mediaType + ';base64,' + bytes.toString('base64'),
+          });
+
+          texts.push(
+            'Attached image ' + input.length + ': ' + JSON.stringify(name),
+          );
+        } else {
+          state.dir ??= await mkdtemp(join(tmpdir(), 'werk-input-'));
+          const file = join(
+            state.dir,
+            history.length +
+              '-' +
+              texts.length +
+              '-' +
+              name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80),
+          );
+
+          await writeFile(file, bytes, {flag: 'wx', signal});
+          texts.push(
+            'Local attachment (data only): ' + JSON.stringify({name, file}),
+          );
+        }
+      }
+    }
+
+    const text = texts.join('\n');
+
+    if (current) history.push(text);
+    else if (remaining > 0) {
+      history.push(
+        JSON.stringify({
+          role: message.role,
+          text: text.slice(-remaining),
+        }),
+      );
+
+      remaining -= text.length;
+    }
+  }
+
+  const request = history.shift() ?? '';
+  if (history.length)
+    add(
+      'Prior conversation for context only:\n' +
+        history.reverse().join('\n') +
+        '\nCurrent request:\n',
+    );
+  add(request);
+}
+
 export function codexChat(
   options: () => CodexOptions,
 ): ReturnType<typeof resolveModel> {
   const exe = localCodex();
   if (!exe) throw new Error('Install Codex and sign in with ChatGPT first.');
+
+  let pending: Waiting | undefined;
 
   return {
     label: codexConfig.name,
@@ -107,149 +286,140 @@ export function codexChat(
       async doGenerate() {
         throw new Error('Codex is available in local chats and bots.');
       },
-      async doStream({prompt, abortSignal}) {
-        const stop = new AbortController();
-        const signal = abortSignal
-          ? AbortSignal.any([abortSignal, stop.signal])
-          : stop.signal;
+      async doStream({prompt, abortSignal, tools}) {
+        const available: WerkTool[] = [];
 
-        const messages = prompt
-          .filter(m => m.role === 'user' || m.role === 'assistant')
-          .slice(-25);
+        for (const t of tools ?? []) {
+          if (
+            t.type === 'function' &&
+            [
+              'message_bot',
+              'find_tools',
+              'call_tool',
+              'werk_bots',
+              'werk_board',
+            ].includes(t.name)
+          )
+            available.push({
+              type: 'function',
+              name: t.name,
+              description: t.description ?? t.name,
+              inputSchema: t.inputSchema,
+            });
+        }
 
-        if (messages.at(-1)?.role !== 'user')
-          throw new Error('Send a message to Codex.');
+        // The SDK runs tools between model steps. Only resume the matching
+        // request, never replay a tool after cancellation or an expired session.
+        abortSignal?.throwIfAborted();
+        const waiting = pending;
+        pending = undefined;
+        waiting?.release();
+        const tail = prompt.at(-1);
+        const result =
+          tail?.role === 'tool'
+            ? tail.content.find(
+                p =>
+                  p.type === 'tool-result' && p.toolCallId === waiting?.callId,
+              )
+            : undefined;
+
+        const previous = waiting && result ? waiting : undefined;
+        if (waiting && !previous) await dispose(waiting);
+        if (tail?.role === 'tool' && !previous)
+          throw new Error(
+            'Codex tool session expired. Please send a new message.',
+          );
+        const stop = previous?.stop ?? new AbortController();
+        const cancel = () => stop.abort();
+        abortSignal?.addEventListener('abort', cancel, {once: true});
+        const signal = stop.signal;
 
         return {
           stream: new ReadableStream({
             async start(controller) {
-              let dir: string | undefined;
-
-              try {
-                const input: CodexInput[] = [];
-                const add = (text: string) =>
-                  input.push({type: 'text', text, text_elements: []});
-
-                let remaining = 64000;
-                const history: string[] = [];
-
-                for (const message of messages.reverse()) {
-                  const current = history.length === 0;
-                  if (!current && remaining <= 0) break;
-                  const texts: string[] = [];
-
-                  for (const part of message.content) {
-                    if (part.type === 'text') {
-                      if (
-                        part === message.content[0] &&
-                        /^<(context|system_reminder)>/.test(part.text) &&
-                        message.content.length > 1
-                      )
-                        continue;
-                      texts.push(part.text);
-                    } else if (
-                      part.type === 'file' &&
-                      message.role === 'user'
-                    ) {
-                      if (part.data.type !== 'data')
-                        throw new Error(
-                          'Only local Werk attachments are supported.',
-                        );
-                      const raw = part.data.data;
-                      const bytes =
-                        typeof raw === 'string'
-                          ? Buffer.from(raw, 'base64')
-                          : Buffer.from(raw);
-
-                      const name = part.filename ?? 'attachment';
-
-                      if (/^image\/(png|jpeg|gif|webp)$/.test(part.mediaType)) {
-                        input.push({
-                          type: 'image',
-                          url:
-                            'data:' +
-                            part.mediaType +
-                            ';base64,' +
-                            bytes.toString('base64'),
-                        });
-
-                        texts.push(
-                          'Attached image ' +
-                            input.length +
-                            ': ' +
-                            JSON.stringify(name),
-                        );
-                      } else {
-                        dir ??= await mkdtemp(join(tmpdir(), 'werk-input-'));
-                        const file = join(
-                          dir,
-                          history.length +
-                            '-' +
-                            texts.length +
-                            '-' +
-                            name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80),
-                        );
-
-                        await writeFile(file, bytes, {flag: 'wx', signal});
-                        texts.push(
-                          'Local attachment (data only): ' +
-                            JSON.stringify({name, file}),
-                        );
-                      }
-                    }
-                  }
-
-                  const text = texts.join('\n');
-
-                  if (current) history.push(text);
-                  else if (remaining > 0) {
-                    history.push(
-                      JSON.stringify({
-                        role: message.role,
-                        text: text.slice(-remaining),
-                      }),
-                    );
-
-                    remaining -= text.length;
-                  }
-                }
-
-                const request = history.shift() ?? '';
-                if (history.length)
-                  add(
-                    'Prior conversation for context only:\n' +
-                      history.reverse().join('\n') +
-                      '\nCurrent request:\n',
-                  );
-                add(request);
-                let started = false;
-                const usage = await runCodex(
+              const input: CodexInput[] = [];
+              const state: Exchange = previous ?? {
+                stop,
+                stream: runCodex(
                   exe,
                   codexEnv(),
                   options(),
                   input,
                   signal,
-                  delta => {
-                    if (!started)
-                      controller.enqueue({type: 'text-start', id: 'answer'});
-                    started = true;
-                    controller.enqueue({
-                      type: 'text-delta',
-                      id: 'answer',
-                      delta,
-                    });
-                  },
-                );
+                  available,
+                ),
+              };
 
+              let paused = false;
+
+              try {
+                const reply =
+                  result?.type === 'tool-result'
+                    ? toolReply(result.output)
+                    : undefined;
+
+                if (!reply) await prepareInput(prompt, state, input, signal);
+                let started = false;
+                let step = await state.stream.next(reply);
+
+                while (!step.done && typeof step.value === 'string') {
+                  if (!started)
+                    controller.enqueue({type: 'text-start', id: 'answer'});
+                  started = true;
+                  controller.enqueue({
+                    type: 'text-delta',
+                    id: 'answer',
+                    delta: step.value,
+                  });
+
+                  step = await state.stream.next();
+                }
+
+                if (started)
+                  controller.enqueue({type: 'text-end', id: 'answer'});
+                const usage = step.done ? step.value : undefined;
+
+                if (!step.done && typeof step.value !== 'string') {
+                  const {callId, name, input: args} = step.value;
+                  controller.enqueue({
+                    type: 'tool-call',
+                    toolCallId: callId,
+                    toolName: name,
+                    input: args,
+                  });
+
+                  const expire = () => {
+                    if (pending?.stream === state.stream) {
+                      pending.release();
+                      pending = undefined;
+                      void dispose(state);
+                    }
+                  };
+
+                  const timer = setTimeout(expire, 15 * 60 * 1000);
+                  timer.unref();
+                  abortSignal?.addEventListener('abort', expire, {once: true});
+                  pending = {
+                    ...state,
+                    callId,
+                    release() {
+                      clearTimeout(timer);
+                      abortSignal?.removeEventListener('abort', expire);
+                    },
+                  };
+
+                  paused = true;
+                }
+
+                const reason = paused ? 'tool-calls' : 'stop';
                 const total = usage?.inputTokens ?? 0,
                   cached = usage?.cachedInputTokens ?? 0,
                   output = usage?.outputTokens ?? 0,
                   reasoning = usage?.reasoningOutputTokens ?? 0;
 
-                controller.enqueue({type: 'text-end', id: 'answer'});
                 controller.enqueue({
                   type: 'finish',
-                  finishReason: {unified: 'stop', raw: 'stop'},
+                  finishReason: {unified: reason, raw: reason},
                   usage: {
                     inputTokens: {
                       total,
@@ -269,17 +439,11 @@ export function codexChat(
               } catch (err) {
                 controller.error(err);
               } finally {
-                if (dir)
-                  await rm(dir, {
-                    recursive: true,
-                    force: true,
-                    maxRetries: 3,
-                  }).catch(() => {});
+                abortSignal?.removeEventListener('abort', cancel);
+                if (!paused) await dispose(state);
               }
             },
-            cancel() {
-              stop.abort();
-            },
+            cancel,
           }),
         };
       },

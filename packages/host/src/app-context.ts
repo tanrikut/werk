@@ -38,7 +38,7 @@ import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
 import type {BotEvents} from './bots/bot-events';
 import {botGate} from './bots/bot-gate';
-import {isOpenRequest} from './bots/bot-handoff';
+import {botsNote, isOpenRequest} from './bots/bot-handoff';
 import type {Bots} from './bots/bots';
 import {
   BotNotices,
@@ -1596,7 +1596,32 @@ export class AppContext {
       botRules,
       botDir,
       readOnly,
-      bot ? () => this.bots.ofProject(projectId) : undefined,
+      bot
+        ? () => {
+            const self = this.bots.ofProject(projectId);
+            if (!self) return undefined;
+            const roster = botsNote(
+              this.bots.all().filter(b => b.id !== self.id),
+              undefined,
+              self,
+            );
+
+            return {
+              name: self.name,
+              job: [
+                self.job,
+                roster?.text,
+                self.mcpServers.length
+                  ? 'Werk MCP connections for this bot: ' +
+                    JSON.stringify(self.mcpServers)
+                  : '',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+              policy: self.policy,
+            };
+          }
+        : undefined,
     );
 
     return {

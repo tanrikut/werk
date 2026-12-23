@@ -9,6 +9,14 @@ import {CODEX_ID, codexEnv} from '../src/codex-chat.ts';
 import {createHost, connectInMemory} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
+const desktop = {
+  openPath: async () => '',
+  showItemInFolder: () => {},
+  openExternal: async () => {},
+  pickFolders: async () => [],
+  openInBrowser: async () => {},
+};
+
 test('Codex chat isolates desktop identity and API credentials from the standalone process', () => {
   for (const name of [
     'OPENAI_API_KEY',
@@ -42,14 +50,6 @@ test(
     mkdirSync(work);
     const file = join(work, 'sum.cjs');
     writeFileSync(file, 'module.exports = (a,b) => a-b;');
-    const desktop = {
-      openPath: async () => '',
-      showItemInFolder: () => {},
-      openExternal: async () => {},
-      pickFolders: async () => [],
-      openInBrowser: async () => {},
-    };
-
     const host = await createHost({
       env: {...testEnv(dir), desktop},
       loadCatalog: false,
@@ -169,6 +169,120 @@ test(
 
       assert.match(audit, /\b64\b/);
       assert.equal(readFileSync(join(work, 'result.txt'), 'utf8'), result);
+    } finally {
+      await host.dispose(1000);
+    }
+  },
+);
+
+test(
+  'live Werk bot delegates to a second bot with a local MCP rate lookup',
+  {
+    skip: process.platform !== 'win32' || process.env.WERK_LIVE_CODEX !== '1',
+    timeout: 240000,
+  },
+  async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'werk-team-'));
+    const sales = join(dir, 'sales');
+    mkdirSync(sales);
+    const csv = join(dir, 'fees.csv'),
+      log = join(dir, 'calls.log');
+
+    writeFileSync(csv, 'region,rate,fee\nEast,0.12,17\nWest,0.15,28\n');
+    const host = await createHost({
+      env: {...testEnv(dir), desktop},
+      loadCatalog: false,
+    });
+
+    try {
+      const client = connectInMemory(
+        host.dispatcher(() => ({}) as never),
+        host.events,
+      );
+
+      await client.invoke('mcp', {
+        type: 'mcp.save',
+        name: 'rates',
+        config: {
+          command: process.execPath,
+          args: [
+            join(import.meta.dirname, 'fixtures', 'codex-rates.cjs'),
+            csv,
+            log,
+          ],
+        },
+      });
+
+      const defaults = {
+        policy: 'auto' as const,
+        model: CODEX_ID,
+        mcpServers: [],
+        routines: [],
+      };
+
+      const reviewer = await client.invoke('saveBot', null, {
+        ...defaults,
+        name: 'RateDesk',
+        job: 'Call lookup_rate via find_tools and call_tool in namespace rates. Compute base*(1+rate)+fee. Return the total and formula in your final answer. Never delegate.',
+        mcpServers: ['rates'],
+        access: {rates: 'auto'},
+        folders: [],
+      });
+
+      const lead = await client.invoke('saveBot', null, {
+        ...defaults,
+        name: 'SalesDesk',
+        job: 'Delegate pricing to RateDesk via message_bot. When the answer arrives write the total to quote.txt.',
+        folders: [sales],
+      });
+
+      const turns: string[] = [],
+        successful = new Set<string>();
+
+      const started = new Map<string, string>();
+      const finished = new Promise<void>((resolve, reject) => {
+        t.signal.addEventListener('abort', () => reject(t.signal.reason), {
+          once: true,
+        });
+
+        client.on('event', e => {
+          if (
+            e.sessionId !== lead.threadId &&
+            e.sessionId !== reviewer.threadId
+          )
+            return;
+          const who = e.sessionId === lead.threadId ? 'sales' : 'rates';
+          if (e.type === 'tool.started')
+            started.set(e.callId, who + '/' + e.tool);
+          if (e.type === 'tool.finished' && e.ok)
+            successful.add(started.get(e.callId) ?? '');
+          if (e.type === 'turn.started')
+            turns.push(who + '/' + (e.intent?.kind ?? 'user'));
+
+          if (e.type === 'turn.finished') {
+            if (e.status !== 'completed')
+              reject(new Error(who + ' ' + e.status));
+            else if (turns.length >= 3 && who === 'sales') resolve();
+          }
+        });
+      });
+
+      await client.invoke('messageThread', lead.threadId, {
+        text: 'Use find_tools to find werk_mcp in namespace werk. Use call_tool to run its list action without a name. Then use message_bot to ask RateDesk for an East quote with a base price of 350. End your turn. When its answer arrives, save the total to quote.txt and report it.',
+        attachments: [],
+      });
+
+      await finished;
+      assert.deepEqual(turns, ['sales/user', 'rates/bot', 'sales/bot-reply']);
+      for (const name of [
+        'sales/find_tools',
+        'sales/werk_mcp',
+        'sales/message_bot',
+        'rates/mcp__rates__lookup_rate',
+      ])
+        assert.ok(successful.has(name), name);
+      assert.match(readFileSync(log, 'utf8'), /^east$/m);
+      assert.match(readFileSync(join(sales, 'quote.txt'), 'utf8'), /\b409\b/);
     } finally {
       await host.dispose(1000);
     }

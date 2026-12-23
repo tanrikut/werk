@@ -23,6 +23,12 @@ Werk starts a hidden App Server over stdio per turn and checks for ChatGPT authe
 
 Via the paperclip or paste, attach images (PNG, JPEG, GIF, WebP) or files. Images go to the model. Other files are copied from Werk storage to a temporary directory for Codex to read with its local tools. The copies are removed after the turn. Reading formats like PDF or Office depends on available local tools. File contents read by Codex may be sent to the model. Werk's attachment limits apply.
 
-Read-only and Ask use the read-only Codex sandbox. Auto and Yolo use workspace-write. Escalation and sandbox network access are disabled. The adapter turns off Codex apps, plugins, web search and configured MCP servers. Werk tool calls, inter-bot delegation, interactive approvals, cloud projects and orchestrator threads are outside this adapter.
+Read-only and Ask use the read-only Codex sandbox. Auto and Yolo use workspace-write. Escalation and sandbox network access are disabled. The adapter turns off Codex apps, plugins, web search and MCP servers inherited from the Codex CLI. It uses the experimental dynamic tools feature of App Server. Cloud projects, orchestrator threads and Codex sandbox escalation remain out of scope.
 
-For the opt-in live test from packages/host, set WERK_LIVE_CODEX=1 and run `node --import tsx --import ./raw-loader.mjs --test test/codex-chat.test.ts`. It uses a temporary project to exercise edits, a bot with CSV and PNG attachments, a manual routine run and a read-only bot.
+## Delegate to a bot and use MCP
+
+Configure MCP connections in Werk and select the allowed connections and access level on each bot. For example, give a pricing bot access to a local rate lookup and ask a sales bot to request a quote from it. The sales bot calls `message_bot` and ends its turn. Werk starts the pricing bot in its own conversation and delivers its final answer to the sales bot as a follow-up turn. An attachment stays in the original conversation. Include any values the other bot needs in the handoff.
+
+Codex can use Werk's `find_tools` and `call_tool` catalog, including `werk_mcp` in the `werk` namespace, and the bot and board tools when offered by Werk. The existing Werk tool runner validates calls, records events and enforces the session's normal approval and MCP access rules. Werk runs MCP servers independently of the Codex shell sandbox. Only connect trusted servers. A pending Codex tool request expires after 15 minutes. Restarting the app ends the live request.
+
+For the opt-in live test from packages/host, set WERK_LIVE_CODEX=1 and run `node --import tsx --import ./raw-loader.mjs --test test/codex-chat.test.ts`. It uses a temporary project to exercise edits, a bot with CSV and PNG attachments, a manual routine run, a read-only bot and a two-bot price quote using a local stdio MCP fixture. The fixture runs only in the test profile.
